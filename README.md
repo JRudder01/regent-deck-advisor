@@ -65,3 +65,17 @@ streamlit run app.py
 ## Scope
 
 The app intentionally excludes Colorless cards, cards from other characters, multiplayer-only class cards, and special/Ancient cards for now.
+
+## v3.1 Regent guide-informed scoring
+
+The Regent scorer includes qualitative heuristics adapted from XecnaR's A10 Regent guide (guide title states patch 0.104.0). These rules are used as context modifiers rather than as hard replacements for current card data.
+
+Key additions:
+- Higher Act 1 value for premium frontload/engine cards such as Astral Pulse, Reflect, Bulwark, Crash Landing, Child of the Stars, Pillar of Creation, Spectrum Shift, Big Bang, and GUARDS!!!.
+- More selective Act 1 skipping behavior so mediocre cards are less likely to enter the deck just because a reward exists.
+- Practical Star economy: expensive Star payoffs receive extra draw-order/debt penalties unless supply supports them, while premium speculative payoffs receive smaller penalties.
+- Glow and Convergence are favored as utility-rich Star generators; Hidden Cache rises mainly when the deck has real Star debt; Solar Strike/Shining Strike are discouraged as speculative generation.
+- Reduced duplicate penalty for Know Thy Place and, to a lesser extent, Parry, reflecting cases where multiple copies can form a real plan.
+- Existing user Forge preference remains active; strong incidental Forge cards can still overcome a mild Forge-preference penalty when they are independently efficient.
+
+Because the guide is from patch 0.104.0, exact historical card numbers are not copied into the database. The scorer uses the guide's strategic principles and relative evaluations only.

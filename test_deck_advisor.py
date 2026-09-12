@@ -103,3 +103,23 @@ def test_regent_still_scores():
     scored, meta = analyze_regent(REGENT_START, [("Glow", False), ("The Smith", False)], 1, "Avoid primary Forge strategies")
     assert scored
     assert meta["recommendation"] in {"Glow", "The Smith", "SKIP"}
+
+
+def test_regent_guide_premium_act1_pick():
+    rewards = [("Astral Pulse", False), ("Photon Cut", False), ("Solar Strike", False)]
+    scored, meta = analyze_regent(REGENT_START, rewards, 1, "Avoid primary Forge strategies")
+    assert scored[0]["card"] == "Astral Pulse"
+    assert meta["recommendation"] == "Astral Pulse"
+
+
+def test_regent_guide_hidden_cache_needs_real_star_debt():
+    neutral, _ = analyze_regent(REGENT_START, [("Hidden Cache", False)], 1, "Avoid primary Forge strategies")
+    debt_deck = list(REGENT_START) + [("Astral Pulse", False), ("Reflect", False), ("Gamma Blast", False)]
+    debt, _ = analyze_regent(debt_deck, [("Hidden Cache", False)], 1, "Avoid primary Forge strategies")
+    assert float(debt[0]["score"]) > float(neutral[0]["score"])
+
+
+def test_regent_guide_know_thy_place_duplicate_is_tolerated():
+    one = list(REGENT_START) + [("Know Thy Place", False)]
+    scored, _ = analyze_regent(one, [("Know Thy Place", False)], 2, "Avoid primary Forge strategies")
+    assert float(scored[0]["duplicate_penalty"]) < 2.0

@@ -120,6 +120,60 @@ ROLE_STRENGTH = {
     "Falling Star": {"damage": 0.7, "debuff": 0.8},
 }
 
+# Guide-informed Regent heuristics (XecnaR A10 guide, written for patch 0.104.0).
+# These are intentionally modest context modifiers rather than replacements for the
+# current card database.  That keeps later balance changes from being overwritten by
+# old printed numbers while preserving the guide's deck-building philosophy.
+GUIDE_ACT_MODIFIERS = {
+    1: {
+        "Astral Pulse": 9, "Reflect": 9, "Bulwark": 8, "Crash Landing": 8,
+        "Big Bang": 8, "GUARDS!!!": 8, "Child of the Stars": 6,
+        "Pillar of Creation": 6, "Spectrum Shift": 6, "Convergence": 6,
+        "Glow": 5, "Quasar": 5, "Cloak of Stars": 5, "Collision Course": 4,
+        "Refine Blade": 4, "Know Thy Place": 4, "Dying Star": 4,
+        "Bundle of Joy": 3, "Radiate": 3, "Wrought in War": 2,
+        "Gather Light": 2,
+        "Conqueror": -10, "Neutron Aegis": -9, "Terraforming": -8,
+        "Shining Strike": -8, "Resonance": -7, "Spoils of Battle": -6,
+        "Monarch's Gaze": -6, "I Am Invincible": -6, "Seven Stars": -6,
+        "Decisions, Decisions": -6, "Foregone Conclusion": -6,
+        "Pale Blue Dot": -5, "Prophesize": -5, "Sword Sage": -5,
+        "Devastate": -4, "The Smith": -4, "Photon Cut": -3,
+        "Solar Strike": -3, "Furnace": -3,
+    },
+    2: {
+        "Reflect": 8, "Bulwark": 7, "Crash Landing": 7, "Big Bang": 8,
+        "GUARDS!!!": 8, "Child of the Stars": 7, "Pillar of Creation": 7,
+        "Spectrum Shift": 7, "Convergence": 5, "Glow": 4, "Quasar": 5,
+        "Astral Pulse": 5, "Know Thy Place": 4, "Dying Star": 5,
+        "Bombardment": 3, "Tyranny": 3, "Genesis": 3,
+        "Conqueror": -9, "Neutron Aegis": -8, "Terraforming": -7,
+        "Shining Strike": -7, "Resonance": -6, "I Am Invincible": -5,
+        "Foregone Conclusion": -3, "Sword Sage": -3,
+    },
+    3: {
+        "Reflect": 6, "Bulwark": 6, "Big Bang": 7, "GUARDS!!!": 7,
+        "Child of the Stars": 7, "Pillar of Creation": 7,
+        "Spectrum Shift": 6, "Convergence": 4, "Glow": 3,
+        "Bombardment": 4, "Tyranny": 4, "Genesis": 4, "Arsenal": 3,
+        "Conqueror": -8, "Neutron Aegis": -7, "Terraforming": -6,
+        "Shining Strike": -6, "Resonance": -4,
+    },
+}
+
+# The guide explicitly tolerates multiples of these cards more than a generic
+# duplicate penalty would imply.
+GUIDE_DUPLICATE_MULTIPLIER = {
+    "Know Thy Place": 0.30,
+    "Parry": 0.65,
+}
+
+PREMIUM_SPECULATIVE_STAR_PAYOFFS = {"Astral Pulse", "Reflect", "Quasar", "Particle Wall"}
+SECONDARY_SPECULATIVE_STAR_PAYOFFS = {"Gamma Blast"}
+UTILITY_STAR_GENERATORS = {"Glow", "Convergence"}
+PURE_STAR_GENERATORS = {"Hidden Cache"}
+POOR_SPECULATIVE_STAR_GENERATORS = {"Solar Strike", "Shining Strike"}
+
 
 def tags_of(name):
     return CARD_DB.at[name, "tagset"]
@@ -282,6 +336,69 @@ def generic_synergy(card_name, deck):
     return bonus, reasons
 
 
+
+def guide_adjustment(card_name, deck, act):
+    """Context modifiers derived from the guide's qualitative Regent heuristics."""
+    m = deck_metrics(deck)
+    tags = tags_of(card_name)
+    total = float(GUIDE_ACT_MODIFIERS.get(act, {}).get(card_name, 0.0))
+    reasons = []
+    if abs(total) >= 1:
+        reasons.append((total, "guide-informed act/card valuation"))
+
+    # The guide's central Star-economy idea is practical demand, not literal demand:
+    # don't add mediocre generators just because every spender in the deck exists.
+    practical_demand = m["star_demand"] * 0.58
+    star_delta = m["star_gen"] - practical_demand
+
+    if card_name in UTILITY_STAR_GENERATORS:
+        # Glow/Convergence are preferred ways to move from neutral -> slight excess
+        # because they do useful things without becoming dead draws.
+        add = 4.0 if star_delta <= 1.5 else 1.0
+        total += add
+        reasons.append((add, "premium Star generation with useful non-Star utility"))
+
+    if card_name in PURE_STAR_GENERATORS:
+        # Hidden Cache is efficient but narrow; reward it only when there is real debt.
+        add = min(7.0, max(-5.0, -star_delta * 1.3))
+        total += add
+        if abs(add) >= 1:
+            reasons.append((add, "pure Star generation is valuable only when the deck truly needs it"))
+
+    if card_name in POOR_SPECULATIVE_STAR_GENERATORS:
+        # Avoid creating extra awkward draw orders unless the deck is already star-starved.
+        add = 2.0 if star_delta < -4 else -4.0
+        total += add
+        reasons.append((add, "low-utility Star generation is usually a consistency cost"))
+
+    if "star_spend" in tags:
+        cost = STAR_COST_HINT.get(card_name, 0)
+        projected_need = practical_demand + cost * 0.60
+        shortage = max(0.0, projected_need - m["star_gen"])
+        penalty = min(12.0, shortage * 1.6)
+        if card_name in PREMIUM_SPECULATIVE_STAR_PAYOFFS:
+            penalty *= 0.30
+        elif card_name in SECONDARY_SPECULATIVE_STAR_PAYOFFS:
+            penalty *= 0.60
+        if penalty >= 1:
+            total -= penalty
+            reasons.append((-penalty, "adds practical Star debt / draw-order risk"))
+
+        # The guide especially dislikes 4+ Star cards without established excess supply.
+        if cost >= 4 and star_delta < 2:
+            expensive_pen = min(7.0, (cost - 3) * 1.8)
+            if card_name in PREMIUM_SPECULATIVE_STAR_PAYOFFS:
+                expensive_pen *= 0.45
+            total -= expensive_pen
+            reasons.append((-expensive_pen, "expensive Star payoff is inconsistent without excess generation"))
+
+    # Premium block/scaling powers are worth carrying before the package is complete.
+    if act == 1 and card_name in {"Child of the Stars", "Pillar of Creation", "Spectrum Shift"}:
+        total += 2.5
+        reasons.append((2.5, "premium long-fight engine worth carrying speculatively"))
+
+    return total, reasons
+
 def pair_synergy(card_name, deck):
     c = deck_counter(deck)
     total = 0.0
@@ -306,6 +423,7 @@ def score_card(card_name, upgraded, deck, act, forge_pref):
     needs, need_reasons = need_bonus(card_name, deck, act)
     gen, gen_reasons = generic_synergy(card_name, deck)
     pair, pair_reasons = pair_synergy(card_name, deck)
+    guide, guide_reasons = guide_adjustment(card_name, deck, act)
 
     upgrade = SCORING["upgrade_bonus"] if upgraded else 0.0
     if upgraded:
@@ -314,6 +432,7 @@ def score_card(card_name, upgraded, deck, act, forge_pref):
     dup = count * SCORING["exact_duplicate_penalty"]
     if count >= 2:
         dup += (count - 1) * SCORING["third_copy_extra_penalty"]
+    dup *= GUIDE_DUPLICATE_MULTIPLIER.get(card_name, 1.0)
     if dup:
         details.append((-dup, f"duplicate penalty ({count} already in deck)"))
 
@@ -327,12 +446,13 @@ def score_card(card_name, upgraded, deck, act, forge_pref):
     if size_pen >= 1:
         details.append((-size_pen, "deck-size / bloat pressure"))
 
-    score = base + needs + gen + pair + upgrade - dup - forge_pen - size_pen
+    score = base + needs + gen + pair + guide + upgrade - dup - forge_pen - size_pen
     score = max(0, min(100, score))
 
     details.extend(need_reasons)
     details.extend(gen_reasons)
     details.extend(pair_reasons)
+    details.extend(guide_reasons)
     details = sorted(details, key=lambda x: abs(x[0]), reverse=True)
 
     return {
@@ -343,6 +463,7 @@ def score_card(card_name, upgraded, deck, act, forge_pref):
         "need": round(needs, 1),
         "generic_synergy": round(gen, 1),
         "pair_synergy": round(pair, 1),
+        "guide_adjustment": round(guide, 1),
         "upgrade": round(upgrade, 1),
         "duplicate_penalty": round(dup, 1),
         "forge_penalty": round(forge_pen, 1),
@@ -360,7 +481,9 @@ def analyze_rewards(deck, rewards, act=1, forge_pref="Avoid primary Forge strate
     scored = [score_card(n, u, deck, act, forge_pref) for n, u in valid]
     scored.sort(key=lambda x: x["score"], reverse=True)
 
-    threshold = SCORING["skip_base_threshold"] + max(0, len(deck) - 20) * SCORING["skip_size_threshold_per_card"]
+    # The guide is intentionally selective with Regent rewards, especially in Act 1.
+    guide_skip_bonus = 2.5 if act == 1 else (1.0 if act == 2 else 0.0)
+    threshold = SCORING["skip_base_threshold"] + guide_skip_bonus + max(0, len(deck) - 20) * SCORING["skip_size_threshold_per_card"]
     top = scored[0]
     recommendation = top["card"] if top["score"] >= threshold else "SKIP"
     return scored, {"recommendation": recommendation, "skip_threshold": round(threshold, 1)}
